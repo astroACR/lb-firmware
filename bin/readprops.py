@@ -16,6 +16,12 @@ def readProps(prefsLoc):
         deb="unset",
     )
 
+    # LoRa Beacon custom version format: 2.7.26-lb.N
+    if "lb" in version:
+        verObj["long"] = "{}-lb.{}".format(verObj["short"], version["lb"])
+        verObj["deb"] = "{}-lb.{}~{}{}".format(verObj["short"], version["lb"], run_number, build_location)
+        return verObj
+
     # Try to find current build SHA if if the workspace is clean.  This could fail if git is not installed
     try:
         # Pin abbreviation length to keep local builds and CI matching (avoid auto-shortening)
