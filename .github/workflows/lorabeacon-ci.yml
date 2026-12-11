@@ -64,4 +64,4 @@ jobs:
         run: sed -i 's/-DBUILD_EPOCH=$UNIX_TIME/#-DBUILD_EPOCH=$UNIX_TIME/' platformio.ini
 
       - name: Run test_lorabeacon
-        run: pio test -e native -f test_lorabeacon -v
+        run: pio test -e coverage -f test_lorabeacon -v
