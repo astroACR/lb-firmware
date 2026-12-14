@@ -1,12 +1,151 @@
 #include "MeshTypes.h"
 #include "TestUtil.h"
+#include "gps/RTC.h"
+#include "modules/lorabeacon/lb_codec.h"
 #include "modules/lorabeacon/lb_core.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <string>
+#include <sys/time.h>
+#include <time.h>
 #include <unity.h>
+#include <vector>
+
+namespace
+{
+
+struct JsonVector {
+    std::string nombre;
+    std::string hex;
+    size_t declared_bytes = 0;
+};
+
+int hex_nibble(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return 10 + (c - 'a');
+    }
+    if (c >= 'A' && c <= 'F') {
+        return 10 + (c - 'A');
+    }
+    return -1;
+}
+
+std::vector<uint8_t> hex_to_bytes(const std::string &hex)
+{
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0, hex.size() % 2, "Hex string length must be even");
+    std::vector<uint8_t> out;
+    out.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        int hi = hex_nibble(hex[i]);
+        int lo = hex_nibble(hex[i + 1]);
+        TEST_ASSERT_TRUE_MESSAGE(hi >= 0 && lo >= 0, "Invalid hex digit");
+        out.push_back(static_cast<uint8_t>((hi << 4) | lo));
+    }
+    return out;
+}
+
+std::map<std::string, JsonVector> load_vectors()
+{
+    std::ifstream in("src/modules/lorabeacon/proto/formato1.json");
+    TEST_ASSERT_TRUE_MESSAGE(in.is_open(), "Cannot open src/modules/lorabeacon/proto/formato1.json");
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    size_t pos = content.find("\"vectores\"");
+    TEST_ASSERT_TRUE_MESSAGE(pos != std::string::npos, "Missing 'vectores' key in formato1.json");
+
+    std::map<std::string, JsonVector> result;
+    const std::string kNombreKey = "\"nombre\": \"";
+    const std::string kHexKey = "\"hex\": \"";
+    const std::string kBytesKey = "\"bytes\": ";
+
+    while (true) {
+        size_t n_start = content.find(kNombreKey, pos);
+        if (n_start == std::string::npos) {
+            break;
+        }
+        n_start += kNombreKey.size();
+        size_t n_end = content.find('"', n_start);
+        TEST_ASSERT_TRUE(n_end != std::string::npos);
+
+        size_t h_start = content.find(kHexKey, n_end);
+        TEST_ASSERT_TRUE(h_start != std::string::npos);
+        h_start += kHexKey.size();
+        size_t h_end = content.find('"', h_start);
+        TEST_ASSERT_TRUE(h_end != std::string::npos);
+
+        size_t b_start = content.find(kBytesKey, h_end);
+        TEST_ASSERT_TRUE(b_start != std::string::npos);
+        b_start += kBytesKey.size();
+        char *b_end = nullptr;
+        unsigned long declared = std::strtoul(content.c_str() + b_start, &b_end, 10);
+        TEST_ASSERT_TRUE(b_end != content.c_str() + b_start);
+
+        JsonVector vec;
+        vec.nombre = content.substr(n_start, n_end - n_start);
+        vec.hex = content.substr(h_start, h_end - h_start);
+        vec.declared_bytes = static_cast<size_t>(declared);
+
+        TEST_ASSERT_EQUAL_UINT(vec.declared_bytes * 2, vec.hex.size());
+        TEST_ASSERT_EQUAL_MESSAGE(0, result.count(vec.nombre), "Duplicate vector name");
+        result[vec.nombre] = vec;
+        pos = static_cast<size_t>(b_end - content.c_str());
+    }
+
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(21, result.size(), "Expected exactly 21 vectors in formato1.json");
+    return result;
+}
+
+void assert_encode_matches_vector(const std::map<std::string, JsonVector> &vecs, const char *nombre,
+                                  const lorabeacon_Paquete &pkt, lorabeacon_Paquete *out_decoded = nullptr)
+{
+    auto it = vecs.find(nombre);
+    TEST_ASSERT_TRUE_MESSAGE(it != vecs.end(), nombre);
+    std::vector<uint8_t> expected = hex_to_bytes(it->second.hex);
+
+    uint8_t buf[128];
+    size_t len = 0;
+    TEST_ASSERT_TRUE_MESSAGE(lb_encode_paquete(&pkt, buf, sizeof(buf), &len), nombre);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(expected.size(), len, nombre);
+    if (!expected.empty()) {
+        TEST_ASSERT_EQUAL_UINT8_ARRAY_MESSAGE(expected.data(), buf, expected.size(), nombre);
+    }
+
+    lorabeacon_Paquete decoded = lorabeacon_Paquete_init_zero;
+    TEST_ASSERT_TRUE_MESSAGE(lb_decode_paquete(expected.data(), expected.size(), &decoded), nombre);
+    TEST_ASSERT_EQUAL_UINT32(pkt.formato, decoded.formato);
+    TEST_ASSERT_EQUAL_UINT32(pkt.ts_tx, decoded.ts_tx);
+    TEST_ASSERT_EQUAL_UINT16(pkt.which_cuerpo, decoded.which_cuerpo);
+    if (out_decoded) {
+        *out_decoded = decoded;
+    }
+}
+
+constexpr uint32_t kT0 = 1797357600UL;
+constexpr uint32_t kIdA = 0xA1B2C3D4UL;
+constexpr uint32_t kIdB = 0x5E6F7081UL;
+constexpr uint32_t kIdX = 0x0BADF00DUL;
+
+constexpr lorabeacon_Posicion kPos1 = {-330472001, -716127003, 412, kT0 - 20};
+constexpr lorabeacon_Posicion kPos2 = {-330475120, -716131458, 405, kT0 + 90};
+
+} // namespace
 
 void test_lb_constants()
 {
     TEST_ASSERT_EQUAL_INT(300, LB_PORTNUM);
     TEST_ASSERT_EQUAL_INT(22, LB_MAX_TX_POWER_DBM);
+    TEST_ASSERT_EQUAL_INT(1, LB_PROTO_FORMATO);
+    TEST_ASSERT_EQUAL_INT(60000, LB_T_LATIDO_MS);
+    TEST_ASSERT_EQUAL_INT(5000, LB_BOOT_LATIDO_DELAY_MS);
+    TEST_ASSERT_EQUAL_INT(32, LB_PKI_PUBKEY_LEN);
 }
 
 void test_lb_clamp_tx_power()
@@ -18,6 +157,193 @@ void test_lb_clamp_tx_power()
     TEST_ASSERT_EQUAL_INT(22, lb_clamp_tx_power(30));
 }
 
+void test_lb_vectores_formato1_validos()
+{
+    auto vecs = load_vectors();
+    lorabeacon_Paquete dec = lorabeacon_Paquete_init_zero;
+
+    assert_encode_matches_vector(vecs, "mayday_primer_envio",
+                                 lb_build_mayday(kT0, kIdA, 0, true, &kPos1), &dec);
+    TEST_ASSERT_TRUE(dec.cuerpo.mayday.has_ultima_pos);
+    TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.mayday.mayday_id);
+    TEST_ASSERT_EQUAL_INT32(-330472001, dec.cuerpo.mayday.ultima_pos.lat_i);
+
+    assert_encode_matches_vector(
+        vecs, "latido_en_mayday",
+        lb_build_latido(kT0 + 30, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_INMOVIL, 42, true, kIdA, true, 364), &dec);
+    TEST_ASSERT_TRUE(dec.cuerpo.latido.has_temp_dc);
+    TEST_ASSERT_EQUAL_INT32(364, dec.cuerpo.latido.temp_dc);
+    TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.latido.mayday_activo);
+
+    assert_encode_matches_vector(vecs, "mayday_copia", lb_build_mayday(kT0 + 60, kIdA, 1, true, &kPos1));
+    assert_encode_matches_vector(vecs, "cancelacion", lb_build_cancelacion(kT0 + 95, kIdA, 0, true, &kPos2));
+    assert_encode_matches_vector(vecs, "cancelacion_copia", lb_build_cancelacion(kT0 + 155, kIdA, 1, true, &kPos2));
+    assert_encode_matches_vector(vecs, "mayday_nuevo_tras_cancelar", lb_build_mayday(kT0 + 400, kIdB, 0, true, &kPos2));
+    assert_encode_matches_vector(vecs, "cancelacion_sin_mayday", lb_build_cancelacion(kT0 + 500, kIdX, 0, true, &kPos1));
+
+    assert_encode_matches_vector(vecs, "mayday_sin_fix_sin_hora",
+                                 lb_build_mayday(0, 0x13572468UL, 0, false, nullptr), &dec);
+    TEST_ASSERT_FALSE(dec.cuerpo.mayday.has_ultima_pos);
+
+    assert_encode_matches_vector(
+        vecs, "latido_normal",
+        lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 41, true, 0, true, 385));
+
+    assert_encode_matches_vector(
+        vecs, "latido_quieto_sin_clave_temp_cero",
+        lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_QUIETO, 7, false, 0, true, 0), &dec);
+    TEST_ASSERT_TRUE(dec.cuerpo.latido.has_temp_dc);
+    TEST_ASSERT_EQUAL_INT32(0, dec.cuerpo.latido.temp_dc);
+    TEST_ASSERT_FALSE(dec.cuerpo.latido.clave_gateway);
+
+    assert_encode_matches_vector(
+        vecs, "latido_tras_reinicio",
+        lb_build_latido(0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 0, true, 0, true, -25), &dec);
+    TEST_ASSERT_EQUAL_INT32(-25, dec.cuerpo.latido.temp_dc);
+
+    assert_encode_matches_vector(
+        vecs, "latido_fin_termica",
+        lb_build_latido(kT0 + 120, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 44, true, 0, true, 579));
+
+    assert_encode_matches_vector(
+        vecs, "latido_repetidor",
+        lb_build_latido(kT0, lorabeacon_Modo_REPETIDOR, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 300, false, 0, false, 0), &dec);
+    TEST_ASSERT_FALSE(dec.cuerpo.latido.has_temp_dc);
+    TEST_ASSERT_EQUAL_UINT32(300, dec.cuerpo.latido.contador);
+
+    assert_encode_matches_vector(
+        vecs, "latido_gateway",
+        lb_build_latido(kT0, lorabeacon_Modo_GATEWAY, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 12, false, 0, true, 310));
+
+    assert_encode_matches_vector(
+        vecs, "latido_con_numero_servicio",
+        lb_build_latido(kT0 + 60, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 43, true, 0, true, 372, 319),
+        &dec);
+    TEST_ASSERT_EQUAL_UINT32(319, dec.cuerpo.latido.numero_servicio);
+
+    assert_encode_matches_vector(vecs, "inmovilidad", lb_build_inmovilidad(kT0 + 150, 150, kT0), &dec);
+    TEST_ASSERT_EQUAL_UINT32(150, dec.cuerpo.inmovilidad.seg_quieto);
+    TEST_ASSERT_EQUAL_UINT32(kT0, dec.cuerpo.inmovilidad.ts_inicio);
+
+    assert_encode_matches_vector(vecs, "inmovilidad_sin_hora", lb_build_inmovilidad(0, 210, 0), &dec);
+    TEST_ASSERT_EQUAL_UINT32(210, dec.cuerpo.inmovilidad.seg_quieto);
+    TEST_ASSERT_EQUAL_UINT32(0, dec.cuerpo.inmovilidad.ts_inicio);
+
+    assert_encode_matches_vector(vecs, "termica", lb_build_termica(kT0 + 100, 612), &dec);
+    TEST_ASSERT_EQUAL_INT32(612, dec.cuerpo.termica.temp_dc);
+}
+
+void test_lb_vectores_robustez_y_futuro()
+{
+    auto vecs = load_vectors();
+
+    {
+        auto raw = hex_to_bytes(vecs.at("formato_futuro").hex);
+        lorabeacon_Paquete dec = lorabeacon_Paquete_init_zero;
+        TEST_ASSERT_TRUE(lb_decode_paquete(raw.data(), raw.size(), &dec));
+        TEST_ASSERT_EQUAL_UINT32(2, dec.formato);
+        TEST_ASSERT_EQUAL_UINT32(kT0, dec.ts_tx);
+        TEST_ASSERT_EQUAL_UINT16(lorabeacon_Paquete_mayday_tag, dec.which_cuerpo);
+        TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.mayday.mayday_id);
+        TEST_ASSERT_TRUE(dec.cuerpo.mayday.has_ultima_pos);
+        TEST_ASSERT_EQUAL_INT32(-330472001, dec.cuerpo.mayday.ultima_pos.lat_i);
+        TEST_ASSERT_EQUAL_INT32(-716127003, dec.cuerpo.mayday.ultima_pos.lon_i);
+        TEST_ASSERT_EQUAL_INT32(412, dec.cuerpo.mayday.ultima_pos.alt_m);
+        TEST_ASSERT_EQUAL_UINT32(1797357580UL, dec.cuerpo.mayday.ultima_pos.ts_fix);
+    }
+
+    {
+        auto raw = hex_to_bytes(vecs.at("robustez_truncado").hex);
+        lorabeacon_Paquete dec = lorabeacon_Paquete_init_zero;
+        TEST_ASSERT_FALSE(lb_decode_paquete(raw.data(), raw.size(), &dec));
+    }
+
+    {
+        auto raw = hex_to_bytes(vecs.at("robustez_vacio").hex);
+        TEST_ASSERT_EQUAL_UINT(0, raw.size());
+        lorabeacon_Paquete dec = lorabeacon_Paquete_init_zero;
+        TEST_ASSERT_TRUE(lb_decode_paquete(raw.data(), raw.size(), &dec));
+        TEST_ASSERT_EQUAL_UINT32(0, dec.formato);
+        TEST_ASSERT_EQUAL_UINT32(0, dec.ts_tx);
+        TEST_ASSERT_EQUAL_UINT16(0, dec.which_cuerpo);
+    }
+}
+
+void test_lb_temp_conversions()
+{
+    int32_t dc = 0;
+    TEST_ASSERT_TRUE(lb_celsius_to_dc(36.4f, &dc));
+    TEST_ASSERT_EQUAL_INT32(364, dc);
+    TEST_ASSERT_TRUE(lb_celsius_to_dc(0.0f, &dc));
+    TEST_ASSERT_EQUAL_INT32(0, dc);
+    TEST_ASSERT_TRUE(lb_celsius_to_dc(-2.5f, &dc));
+    TEST_ASSERT_EQUAL_INT32(-25, dc);
+    TEST_ASSERT_TRUE(lb_celsius_to_dc(61.2f, &dc));
+    TEST_ASSERT_EQUAL_INT32(612, dc);
+
+    TEST_ASSERT_FALSE(lb_celsius_to_dc(NAN, &dc));
+    TEST_ASSERT_FALSE(lb_celsius_to_dc(-100.0f, &dc));
+    TEST_ASSERT_FALSE(lb_celsius_to_dc(200.0f, &dc));
+    TEST_ASSERT_FALSE(lb_celsius_to_dc(25.0f, nullptr));
+
+    TEST_ASSERT_EQUAL_INT32(0, lb_nrf_temp_q4_to_dc(0));
+    TEST_ASSERT_EQUAL_INT32(250, lb_nrf_temp_q4_to_dc(100));
+    TEST_ASSERT_EQUAL_INT32(365, lb_nrf_temp_q4_to_dc(146));
+    TEST_ASSERT_EQUAL_INT32(-25, lb_nrf_temp_q4_to_dc(-10));
+    TEST_ASSERT_EQUAL_INT32(613, lb_nrf_temp_q4_to_dc(245));
+}
+
+void test_lb_gateway_tracker_and_pubkey()
+{
+    LbGatewayTracker tracker;
+    TEST_ASSERT_EQUAL_UINT32(0, tracker.gateway_node_num);
+
+    lorabeacon_Paquete wearable_latido =
+        lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 0, false, 0, false, 0);
+    lorabeacon_Paquete repetidor_latido =
+        lb_build_latido(kT0, lorabeacon_Modo_REPETIDOR, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 1, false, 0, false, 0);
+    lorabeacon_Paquete gateway_latido =
+        lb_build_latido(kT0, lorabeacon_Modo_GATEWAY, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 2, false, 0, true, 310);
+
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0x11111111UL, wearable_latido));
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0x22222222UL, repetidor_latido));
+    TEST_ASSERT_EQUAL_UINT32(0, tracker.gateway_node_num);
+
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0, gateway_latido));
+    TEST_ASSERT_TRUE(tracker.observe_paquete(0xAABBCCDDUL, gateway_latido));
+    TEST_ASSERT_EQUAL_UINT32(0xAABBCCDDUL, tracker.gateway_node_num);
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0xAABBCCDDUL, gateway_latido));
+
+    uint8_t zero_key[LB_PKI_PUBKEY_LEN] = {};
+    uint8_t valid_key[LB_PKI_PUBKEY_LEN] = {};
+    valid_key[0] = 0x42;
+
+    TEST_ASSERT_FALSE(lb_has_valid_public_key(nullptr, LB_PKI_PUBKEY_LEN));
+    TEST_ASSERT_FALSE(lb_has_valid_public_key(valid_key, 16));
+    TEST_ASSERT_FALSE(lb_has_valid_public_key(zero_key, LB_PKI_PUBKEY_LEN));
+    TEST_ASSERT_TRUE(lb_has_valid_public_key(valid_key, LB_PKI_PUBKEY_LEN));
+}
+
+void test_lb_rtc_b08_valid_time()
+{
+    resetRTCStateForTests();
+    TEST_ASSERT_EQUAL_UINT32(0, getValidTime(RTCQualityFromNet));
+
+    const time_t epoch = time(NULL) + SEC_PER_DAY;
+    struct timeval tv = {epoch, 0};
+
+    TEST_ASSERT_EQUAL_INT(RTCSetResultSuccess, perhapsSetRTC(RTCQualityDevice, &tv));
+    TEST_ASSERT_EQUAL_UINT32(0, getValidTime(RTCQualityFromNet));
+
+    TEST_ASSERT_EQUAL_INT(RTCSetResultSuccess, perhapsSetRTC(RTCQualityFromNet, &tv));
+    TEST_ASSERT_UINT32_WITHIN(2, static_cast<uint32_t>(epoch), getValidTime(RTCQualityFromNet));
+
+    TEST_ASSERT_EQUAL_INT(RTCSetResultSuccess, perhapsSetRTC(RTCQualityGPS, &tv));
+    TEST_ASSERT_UINT32_WITHIN(2, static_cast<uint32_t>(epoch), getValidTime(RTCQualityFromNet));
+
+    resetRTCStateForTests();
+}
+
 void setUp(void) {}
 void tearDown(void) {}
 
@@ -27,6 +353,11 @@ void setup()
     UNITY_BEGIN();
     RUN_TEST(test_lb_constants);
     RUN_TEST(test_lb_clamp_tx_power);
+    RUN_TEST(test_lb_vectores_formato1_validos);
+    RUN_TEST(test_lb_vectores_robustez_y_futuro);
+    RUN_TEST(test_lb_temp_conversions);
+    RUN_TEST(test_lb_gateway_tracker_and_pubkey);
+    RUN_TEST(test_lb_rtc_b08_valid_time);
     exit(UNITY_END());
 }
 
