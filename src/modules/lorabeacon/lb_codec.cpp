@@ -13,7 +13,7 @@ static lorabeacon_Paquete lb_init_paquete(uint32_t ts_tx, pb_size_t which_cuerpo
 
 lorabeacon_Paquete lb_build_latido(uint32_t ts_tx, lorabeacon_Modo modo, lorabeacon_EstadoLocal estado, uint32_t contador,
                                    bool clave_gateway, uint32_t mayday_activo, bool has_temp_dc, int32_t temp_dc,
-                                   uint32_t numero_servicio)
+                                   uint32_t numero_servicio, bool has_bat_pct, uint32_t bat_pct)
 {
     lorabeacon_Paquete pkt = lb_init_paquete(ts_tx, lorabeacon_Paquete_latido_tag);
     pkt.cuerpo.latido = lorabeacon_Latido_init_zero;
@@ -25,6 +25,8 @@ lorabeacon_Paquete lb_build_latido(uint32_t ts_tx, lorabeacon_Modo modo, lorabea
     pkt.cuerpo.latido.has_temp_dc = has_temp_dc;
     pkt.cuerpo.latido.temp_dc = has_temp_dc ? temp_dc : 0;
     pkt.cuerpo.latido.numero_servicio = numero_servicio;
+    pkt.cuerpo.latido.has_bat_pct = has_bat_pct;
+    pkt.cuerpo.latido.bat_pct = has_bat_pct ? bat_pct : 0;
     return pkt;
 }
 
@@ -73,6 +75,14 @@ lorabeacon_Paquete lb_build_termica(uint32_t ts_tx, int32_t temp_dc)
     return pkt;
 }
 
+lorabeacon_Paquete lb_build_confirmacion(uint32_t ts_tx, uint32_t mayday_id)
+{
+    lorabeacon_Paquete pkt = lb_init_paquete(ts_tx, lorabeacon_Paquete_confirmacion_tag);
+    pkt.cuerpo.confirmacion = lorabeacon_Confirmacion_init_zero;
+    pkt.cuerpo.confirmacion.mayday_id = mayday_id;
+    return pkt;
+}
+
 bool lb_encode_paquete(const lorabeacon_Paquete *pkt, uint8_t *out_buf, size_t out_cap, size_t *out_len)
 {
     if (!pkt || !out_buf || !out_len || out_cap == 0) {
@@ -101,15 +111,53 @@ bool lb_decode_paquete(const uint8_t *in_buf, size_t in_len, lorabeacon_Paquete 
     return true;
 }
 
-bool LbGatewayTracker::observe_paquete(uint32_t from_node, const lorabeacon_Paquete &pkt)
+bool lb_validate_paquete(const lorabeacon_Paquete &pkt)
+{
+    if (pkt.formato < 1 || pkt.which_cuerpo == 0) {
+        return false;
+    }
+    switch (pkt.which_cuerpo) {
+    case lorabeacon_Paquete_mayday_tag:
+        return pkt.cuerpo.mayday.mayday_id != 0;
+    case lorabeacon_Paquete_cancelacion_tag:
+        return pkt.cuerpo.cancelacion.mayday_id != 0;
+    case lorabeacon_Paquete_confirmacion_tag:
+        return pkt.cuerpo.confirmacion.mayday_id != 0;
+    default:
+        return true;
+    }
+}
+
+bool LbGatewayTracker::observe_paquete(uint32_t from_node, const lorabeacon_Paquete &pkt, uint32_t now_ms,
+                                       bool sender_has_pubkey)
 {
     if (from_node == 0 || pkt.which_cuerpo != lorabeacon_Paquete_latido_tag ||
         pkt.cuerpo.latido.modo != lorabeacon_Modo_GATEWAY) {
         return false;
     }
     if (gateway_node_num == from_node) {
+        last_seen_ms = now_ms;
+        has_seen = true;
         return false;
     }
-    gateway_node_num = from_node;
-    return true;
+    if (preferred_gateway_node_num != 0 && from_node == preferred_gateway_node_num) {
+        gateway_node_num = from_node;
+        last_seen_ms = now_ms;
+        has_seen = true;
+        return true;
+    }
+    if (gateway_node_num == 0 && preferred_gateway_node_num == 0) {
+        gateway_node_num = from_node;
+        last_seen_ms = now_ms;
+        has_seen = true;
+        return true;
+    }
+    const bool timed_out = !has_seen || (now_ms >= last_seen_ms && (now_ms - last_seen_ms) > LB_GW_FAILOVER_TIMEOUT_MS);
+    if (sender_has_pubkey && timed_out) {
+        gateway_node_num = from_node;
+        last_seen_ms = now_ms;
+        has_seen = true;
+        return true;
+    }
+    return false;
 }

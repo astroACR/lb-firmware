@@ -16,6 +16,14 @@
 // Rev A usa driver háptico DRV2605L por I2C1, no buzzer PWM.
 #undef PIN_BUZZER
 
+// D100: Rev A no usa Ethernet RAK13800 W5100S; podar dependencia y pila Ethernet.
+#undef HAS_ETHERNET
+#define HAS_ETHERNET 0
+
+// D100: Rev A tampoco lleva NCP5623 RGB ni RTC RV3028 (RAK12002); evita dependencias externas sin uso.
+#undef HAS_NCP5623
+#undef RV3028_RTC
+
 // Constantes de hardware LoRa Beacon Rev A (Bloque D1)
 #define LB_PIN_MAYDAY 31       // J11.AIN1 (P0.31), INPUT_PULLUP, NA a GND
 #define LB_PIN_SELECTOR 17     // J11.IO1  (P0.17), INPUT_PULLUP, SPDT a GND (D37)

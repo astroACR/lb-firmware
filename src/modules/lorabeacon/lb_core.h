@@ -18,9 +18,10 @@
 #define LB_MAX_TX_POWER_DBM 22
 #endif
 
-#define LB_PROTO_FORMATO 1
+#define LB_PROTO_FORMATO 2
 #define LB_T_LATIDO_MS 60000
 #define LB_BOOT_LATIDO_DELAY_MS 5000
+#define LB_GW_FAILOVER_TIMEOUT_MS (3 * LB_T_LATIDO_MS + 15000)
 #define LB_PKI_PUBKEY_LEN 32
 
 inline int lb_clamp_tx_power(int requested_dbm)

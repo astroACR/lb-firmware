@@ -99,8 +99,14 @@ std::map<std::string, JsonVector> load_vectors()
         pos = static_cast<size_t>(b_end - content.c_str());
     }
 
-    TEST_ASSERT_EQUAL_UINT_MESSAGE(21, result.size(), "Expected exactly 21 vectors in formato1.json");
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(24, result.size(), "Expected exactly 24 vectors in formato1.json");
     return result;
+}
+
+lorabeacon_Paquete as_formato1(lorabeacon_Paquete pkt)
+{
+    pkt.formato = 1;
+    return pkt;
 }
 
 void assert_encode_matches_vector(const std::map<std::string, JsonVector> &vecs, const char *nombre,
@@ -142,9 +148,10 @@ void test_lb_constants()
 {
     TEST_ASSERT_EQUAL_INT(300, LB_PORTNUM);
     TEST_ASSERT_EQUAL_INT(22, LB_MAX_TX_POWER_DBM);
-    TEST_ASSERT_EQUAL_INT(1, LB_PROTO_FORMATO);
+    TEST_ASSERT_EQUAL_INT(2, LB_PROTO_FORMATO);
     TEST_ASSERT_EQUAL_INT(60000, LB_T_LATIDO_MS);
     TEST_ASSERT_EQUAL_INT(5000, LB_BOOT_LATIDO_DELAY_MS);
+    TEST_ASSERT_EQUAL_INT(195000, LB_GW_FAILOVER_TIMEOUT_MS);
     TEST_ASSERT_EQUAL_INT(32, LB_PKI_PUBKEY_LEN);
 }
 
@@ -163,74 +170,93 @@ void test_lb_vectores_formato1_validos()
     lorabeacon_Paquete dec = lorabeacon_Paquete_init_zero;
 
     assert_encode_matches_vector(vecs, "mayday_primer_envio",
-                                 lb_build_mayday(kT0, kIdA, 0, true, &kPos1), &dec);
+                                 as_formato1(lb_build_mayday(kT0, kIdA, 0, true, &kPos1)), &dec);
     TEST_ASSERT_TRUE(dec.cuerpo.mayday.has_ultima_pos);
     TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.mayday.mayday_id);
     TEST_ASSERT_EQUAL_INT32(-330472001, dec.cuerpo.mayday.ultima_pos.lat_i);
 
     assert_encode_matches_vector(
         vecs, "latido_en_mayday",
-        lb_build_latido(kT0 + 30, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_INMOVIL, 42, true, kIdA, true, 364), &dec);
+        as_formato1(lb_build_latido(kT0 + 30, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_INMOVIL, 42, true, kIdA, true, 364)), &dec);
     TEST_ASSERT_TRUE(dec.cuerpo.latido.has_temp_dc);
     TEST_ASSERT_EQUAL_INT32(364, dec.cuerpo.latido.temp_dc);
     TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.latido.mayday_activo);
 
-    assert_encode_matches_vector(vecs, "mayday_copia", lb_build_mayday(kT0 + 60, kIdA, 1, true, &kPos1));
-    assert_encode_matches_vector(vecs, "cancelacion", lb_build_cancelacion(kT0 + 95, kIdA, 0, true, &kPos2));
-    assert_encode_matches_vector(vecs, "cancelacion_copia", lb_build_cancelacion(kT0 + 155, kIdA, 1, true, &kPos2));
-    assert_encode_matches_vector(vecs, "mayday_nuevo_tras_cancelar", lb_build_mayday(kT0 + 400, kIdB, 0, true, &kPos2));
-    assert_encode_matches_vector(vecs, "cancelacion_sin_mayday", lb_build_cancelacion(kT0 + 500, kIdX, 0, true, &kPos1));
+    assert_encode_matches_vector(vecs, "mayday_copia", as_formato1(lb_build_mayday(kT0 + 60, kIdA, 1, true, &kPos1)));
+    assert_encode_matches_vector(vecs, "cancelacion", as_formato1(lb_build_cancelacion(kT0 + 95, kIdA, 0, true, &kPos2)));
+    assert_encode_matches_vector(vecs, "cancelacion_copia", as_formato1(lb_build_cancelacion(kT0 + 155, kIdA, 1, true, &kPos2)));
+    assert_encode_matches_vector(vecs, "mayday_nuevo_tras_cancelar", as_formato1(lb_build_mayday(kT0 + 400, kIdB, 0, true, &kPos2)));
+    assert_encode_matches_vector(vecs, "cancelacion_sin_mayday", as_formato1(lb_build_cancelacion(kT0 + 500, kIdX, 0, true, &kPos1)));
 
     assert_encode_matches_vector(vecs, "mayday_sin_fix_sin_hora",
-                                 lb_build_mayday(0, 0x13572468UL, 0, false, nullptr), &dec);
+                                 as_formato1(lb_build_mayday(0, 0x13572468UL, 0, false, nullptr)), &dec);
     TEST_ASSERT_FALSE(dec.cuerpo.mayday.has_ultima_pos);
 
     assert_encode_matches_vector(
         vecs, "latido_normal",
-        lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 41, true, 0, true, 385));
+        as_formato1(lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 41, true, 0, true, 385)));
 
     assert_encode_matches_vector(
         vecs, "latido_quieto_sin_clave_temp_cero",
-        lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_QUIETO, 7, false, 0, true, 0), &dec);
+        as_formato1(lb_build_latido(kT0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_QUIETO, 7, false, 0, true, 0)), &dec);
     TEST_ASSERT_TRUE(dec.cuerpo.latido.has_temp_dc);
     TEST_ASSERT_EQUAL_INT32(0, dec.cuerpo.latido.temp_dc);
     TEST_ASSERT_FALSE(dec.cuerpo.latido.clave_gateway);
 
     assert_encode_matches_vector(
         vecs, "latido_tras_reinicio",
-        lb_build_latido(0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 0, true, 0, true, -25), &dec);
+        as_formato1(lb_build_latido(0, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 0, true, 0, true, -25)), &dec);
     TEST_ASSERT_EQUAL_INT32(-25, dec.cuerpo.latido.temp_dc);
 
     assert_encode_matches_vector(
         vecs, "latido_fin_termica",
-        lb_build_latido(kT0 + 120, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 44, true, 0, true, 579));
+        as_formato1(lb_build_latido(kT0 + 120, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 44, true, 0, true, 579)));
 
     assert_encode_matches_vector(
         vecs, "latido_repetidor",
-        lb_build_latido(kT0, lorabeacon_Modo_REPETIDOR, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 300, false, 0, false, 0), &dec);
+        as_formato1(lb_build_latido(kT0, lorabeacon_Modo_REPETIDOR, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 300, false, 0, false, 0)), &dec);
     TEST_ASSERT_FALSE(dec.cuerpo.latido.has_temp_dc);
     TEST_ASSERT_EQUAL_UINT32(300, dec.cuerpo.latido.contador);
 
     assert_encode_matches_vector(
         vecs, "latido_gateway",
-        lb_build_latido(kT0, lorabeacon_Modo_GATEWAY, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 12, false, 0, true, 310));
+        as_formato1(lb_build_latido(kT0, lorabeacon_Modo_GATEWAY, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 12, false, 0, true, 310)));
 
     assert_encode_matches_vector(
         vecs, "latido_con_numero_servicio",
-        lb_build_latido(kT0 + 60, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 43, true, 0, true, 372, 319),
+        as_formato1(lb_build_latido(kT0 + 60, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 43, true, 0, true, 372, 319)),
         &dec);
     TEST_ASSERT_EQUAL_UINT32(319, dec.cuerpo.latido.numero_servicio);
 
-    assert_encode_matches_vector(vecs, "inmovilidad", lb_build_inmovilidad(kT0 + 150, 150, kT0), &dec);
+    assert_encode_matches_vector(vecs, "inmovilidad", as_formato1(lb_build_inmovilidad(kT0 + 150, 150, kT0)), &dec);
     TEST_ASSERT_EQUAL_UINT32(150, dec.cuerpo.inmovilidad.seg_quieto);
     TEST_ASSERT_EQUAL_UINT32(kT0, dec.cuerpo.inmovilidad.ts_inicio);
 
-    assert_encode_matches_vector(vecs, "inmovilidad_sin_hora", lb_build_inmovilidad(0, 210, 0), &dec);
+    assert_encode_matches_vector(vecs, "inmovilidad_sin_hora", as_formato1(lb_build_inmovilidad(0, 210, 0)), &dec);
     TEST_ASSERT_EQUAL_UINT32(210, dec.cuerpo.inmovilidad.seg_quieto);
     TEST_ASSERT_EQUAL_UINT32(0, dec.cuerpo.inmovilidad.ts_inicio);
 
-    assert_encode_matches_vector(vecs, "termica", lb_build_termica(kT0 + 100, 612), &dec);
+    assert_encode_matches_vector(vecs, "termica", as_formato1(lb_build_termica(kT0 + 100, 612)), &dec);
     TEST_ASSERT_EQUAL_INT32(612, dec.cuerpo.termica.temp_dc);
+
+    // Formato 2 nativo (D99): bateria en Latido + alimentacion externa + Confirmacion mayday
+    assert_encode_matches_vector(
+        vecs, "latido_con_bateria",
+        lb_build_latido(kT0 + 120, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_EN_MOVIMIENTO, 45, true, 0, true, 370, 319, true, 84),
+        &dec);
+    TEST_ASSERT_TRUE(dec.cuerpo.latido.has_bat_pct);
+    TEST_ASSERT_EQUAL_UINT32(84, dec.cuerpo.latido.bat_pct);
+
+    assert_encode_matches_vector(
+        vecs, "latido_alimentacion_externa",
+        lb_build_latido(kT0 + 120, lorabeacon_Modo_REPETIDOR, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, 301, false, 0, false, 0, 0, true, 101),
+        &dec);
+    TEST_ASSERT_TRUE(dec.cuerpo.latido.has_bat_pct);
+    TEST_ASSERT_EQUAL_UINT32(101, dec.cuerpo.latido.bat_pct);
+
+    assert_encode_matches_vector(vecs, "confirmacion_mayday", lb_build_confirmacion(kT0 + 5, kIdA), &dec);
+    TEST_ASSERT_EQUAL_UINT16(lorabeacon_Paquete_confirmacion_tag, dec.which_cuerpo);
+    TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.confirmacion.mayday_id);
 }
 
 void test_lb_vectores_robustez_y_futuro()
@@ -241,7 +267,7 @@ void test_lb_vectores_robustez_y_futuro()
         auto raw = hex_to_bytes(vecs.at("formato_futuro").hex);
         lorabeacon_Paquete dec = lorabeacon_Paquete_init_zero;
         TEST_ASSERT_TRUE(lb_decode_paquete(raw.data(), raw.size(), &dec));
-        TEST_ASSERT_EQUAL_UINT32(2, dec.formato);
+        TEST_ASSERT_EQUAL_UINT32(3, dec.formato);
         TEST_ASSERT_EQUAL_UINT32(kT0, dec.ts_tx);
         TEST_ASSERT_EQUAL_UINT16(lorabeacon_Paquete_mayday_tag, dec.which_cuerpo);
         TEST_ASSERT_EQUAL_UINT32(kIdA, dec.cuerpo.mayday.mayday_id);
@@ -266,7 +292,14 @@ void test_lb_vectores_robustez_y_futuro()
         TEST_ASSERT_EQUAL_UINT32(0, dec.formato);
         TEST_ASSERT_EQUAL_UINT32(0, dec.ts_tx);
         TEST_ASSERT_EQUAL_UINT16(0, dec.which_cuerpo);
+        TEST_ASSERT_FALSE(lb_validate_paquete(dec));
     }
+
+    // D100 / A6-03: mayday/cancelacion/confirmacion con id 0 se rechazan en lb_validate_paquete
+    TEST_ASSERT_FALSE(lb_validate_paquete(lb_build_mayday(kT0, 0, 0, false, nullptr)));
+    TEST_ASSERT_FALSE(lb_validate_paquete(lb_build_cancelacion(kT0, 0, 0, false, nullptr)));
+    TEST_ASSERT_FALSE(lb_validate_paquete(lb_build_confirmacion(kT0, 0)));
+    TEST_ASSERT_TRUE(lb_validate_paquete(lb_build_confirmacion(kT0, kIdA)));
 }
 
 void test_lb_temp_conversions()
@@ -309,10 +342,16 @@ void test_lb_gateway_tracker_and_pubkey()
     TEST_ASSERT_FALSE(tracker.observe_paquete(0x22222222UL, repetidor_latido));
     TEST_ASSERT_EQUAL_UINT32(0, tracker.gateway_node_num);
 
-    TEST_ASSERT_FALSE(tracker.observe_paquete(0, gateway_latido));
-    TEST_ASSERT_TRUE(tracker.observe_paquete(0xAABBCCDDUL, gateway_latido));
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0, gateway_latido, 1000, true));
+    TEST_ASSERT_TRUE(tracker.observe_paquete(0xAABBCCDDUL, gateway_latido, 1000, true));
     TEST_ASSERT_EQUAL_UINT32(0xAABBCCDDUL, tracker.gateway_node_num);
-    TEST_ASSERT_FALSE(tracker.observe_paquete(0xAABBCCDDUL, gateway_latido));
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0xAABBCCDDUL, gateway_latido, 2000, true));
+
+    // D100: Anti-spoofing y failover tras > 3 latidos sin respuesta del gateway actual
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0xDEADBEEFUL, gateway_latido, 10000, true)); // muy pronto
+    TEST_ASSERT_FALSE(tracker.observe_paquete(0xDEADBEEFUL, gateway_latido, 250000, false)); // sin pubkey
+    TEST_ASSERT_TRUE(tracker.observe_paquete(0xDEADBEEFUL, gateway_latido, 250000, true)); // timeout + pubkey
+    TEST_ASSERT_EQUAL_UINT32(0xDEADBEEFUL, tracker.gateway_node_num);
 
     uint8_t zero_key[LB_PKI_PUBKEY_LEN] = {};
     uint8_t valid_key[LB_PKI_PUBKEY_LEN] = {};
