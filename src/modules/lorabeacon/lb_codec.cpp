@@ -12,8 +12,8 @@ static lorabeacon_Paquete lb_init_paquete(uint32_t ts_tx, pb_size_t which_cuerpo
 }
 
 lorabeacon_Paquete lb_build_latido(uint32_t ts_tx, lorabeacon_Modo modo, lorabeacon_EstadoLocal estado, uint32_t contador,
-                                   bool clave_gateway, uint32_t mayday_activo, bool has_temp_dc, int32_t temp_dc,
-                                   uint32_t numero_servicio, bool has_bat_pct, uint32_t bat_pct)
+                                   bool clave_gateway, uint32_t mayday_activo, uint32_t numero_servicio, bool has_bat_pct,
+                                   uint32_t bat_pct)
 {
     lorabeacon_Paquete pkt = lb_init_paquete(ts_tx, lorabeacon_Paquete_latido_tag);
     pkt.cuerpo.latido = lorabeacon_Latido_init_zero;
@@ -22,8 +22,6 @@ lorabeacon_Paquete lb_build_latido(uint32_t ts_tx, lorabeacon_Modo modo, lorabea
     pkt.cuerpo.latido.contador = contador;
     pkt.cuerpo.latido.clave_gateway = clave_gateway;
     pkt.cuerpo.latido.mayday_activo = mayday_activo;
-    pkt.cuerpo.latido.has_temp_dc = has_temp_dc;
-    pkt.cuerpo.latido.temp_dc = has_temp_dc ? temp_dc : 0;
     pkt.cuerpo.latido.numero_servicio = numero_servicio;
     pkt.cuerpo.latido.has_bat_pct = has_bat_pct;
     pkt.cuerpo.latido.bat_pct = has_bat_pct ? bat_pct : 0;
@@ -67,12 +65,27 @@ lorabeacon_Paquete lb_build_inmovilidad(uint32_t ts_tx, uint32_t seg_quieto, uin
     return pkt;
 }
 
-lorabeacon_Paquete lb_build_termica(uint32_t ts_tx, int32_t temp_dc)
+lorabeacon_Paquete lb_build_apagado_termico(uint32_t ts_tx)
 {
-    lorabeacon_Paquete pkt = lb_init_paquete(ts_tx, lorabeacon_Paquete_termica_tag);
-    pkt.cuerpo.termica = lorabeacon_Termica_init_zero;
-    pkt.cuerpo.termica.temp_dc = temp_dc;
+    lorabeacon_Paquete pkt = lb_init_paquete(ts_tx, lorabeacon_Paquete_apagado_termico_tag);
+    pkt.cuerpo.apagado_termico = lorabeacon_ApagadoTermico_init_zero;
     return pkt;
+}
+
+lorabeacon_Modo lb_modo_por_rol(int rol)
+{
+    switch (rol) {
+    case 1: // CLIENT_MUTE
+        return lorabeacon_Modo_WEARABLE;
+    case 2:  // ROUTER
+    case 4:  // REPEATER
+    case 11: // ROUTER_LATE
+        return lorabeacon_Modo_REPETIDOR;
+    case 0: // CLIENT (gateway por serie)
+        return lorabeacon_Modo_GATEWAY;
+    default:
+        return lorabeacon_Modo_MODO_DESCONOCIDO;
+    }
 }
 
 lorabeacon_Paquete lb_build_confirmacion(uint32_t ts_tx, uint32_t mayday_id)

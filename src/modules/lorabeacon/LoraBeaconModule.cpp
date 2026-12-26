@@ -8,6 +8,7 @@
 #include "PowerStatus.h"
 #include "Router.h"
 #include "configuration.h"
+#include "main.h"
 #include <cstring>
 
 #ifdef LB_HAS_SHTC3
@@ -37,8 +38,60 @@ LoraBeaconModule::LoraBeaconModule()
 
 int32_t LoraBeaconModule::runOnce()
 {
-    sendLatido();
-    return LB_T_LATIDO_MS;
+    uint32_t now = millis();
+    if (thermalShutdownPending) {
+        return LB_TERM_MUESTREO_MS; // shutdownAtMsec ya está fijado; solo esperar
+    }
+    checkThermal(now);
+    if (thermalShutdownPending) {
+        return LB_TERM_MUESTREO_MS;
+    }
+
+    // D123: el gateway emite solo su anuncio al arrancar; wearable y repetidor, cada T_latido.
+    lorabeacon_Modo modo = lb_modo_por_rol(config.device.role);
+    if (latidoContador == 0 || (lb_latido_periodico(modo) && static_cast<int32_t>(now - nextLatidoMs) >= 0)) {
+        sendLatido(modo);
+        nextLatidoMs = now + LB_T_LATIDO_MS;
+    }
+    return LB_TERM_MUESTREO_MS;
+}
+
+void LoraBeaconModule::checkThermal(uint32_t now_ms)
+{
+    int32_t temp_dc = 0;
+    if (!readTempDc(&temp_dc)) {
+        return; // sin sensor: queda solo el fusible (escalón 3)
+    }
+    uint8_t escalon = thermal.observar(temp_dc, now_ms, activeMaydayId != 0);
+    if (escalon == thermalStepApplied) {
+        return;
+    }
+    if (escalon == 2) {
+        LOG_WARN("LoraBeacon apagado termico: %d dC sostenidos, aviso y apagado en %d ms (D118)", temp_dc,
+                 LB_TERM_APAGADO_ESPERA_MS);
+        sendApagadoTermico();
+        thermalShutdownPending = true;
+        shutdownAtMsec = now_ms + LB_TERM_APAGADO_ESPERA_MS;
+    } else if (escalon == 1) {
+        txPowerNormal = config.lora.tx_power;
+        if (config.lora.tx_power > LB_TERM_E1_TX_DBM) {
+            // ponytail: solo en RAM (sin guardar en flash); si algo guarda la config en el escalón 1 queda el tope.
+            config.lora.tx_power = LB_TERM_E1_TX_DBM;
+            if (service) {
+                service->configChanged.notifyObservers(NULL);
+            }
+        }
+        LOG_WARN("LoraBeacon escalon termico 1: %d dC, tx_power %d dBm (D118)", temp_dc, config.lora.tx_power);
+    } else {
+        if (config.lora.tx_power != txPowerNormal) {
+            config.lora.tx_power = txPowerNormal;
+            if (service) {
+                service->configChanged.notifyObservers(NULL);
+            }
+        }
+        LOG_INFO("LoraBeacon escalon termico 0: %d dC, tx_power %d dBm", temp_dc, config.lora.tx_power);
+    }
+    thermalStepApplied = escalon;
 }
 
 bool LoraBeaconModule::readTempDc(int32_t *out_dc)
@@ -126,48 +179,61 @@ bool LoraBeaconModule::hasGatewayKey() const
     return nodeHasValidPubkey(gatewayTracker.gateway_node_num);
 }
 
-void LoraBeaconModule::sendLatido()
+size_t LoraBeaconModule::broadcastPaquete(const lorabeacon_Paquete &pkt, bool want_ack, meshtastic_MeshPacket_Priority priority)
 {
     if (!service || !router) {
-        LOG_WARN("LoraBeacon sendLatido skipped: service/router unavailable");
-        return;
+        LOG_WARN("LoraBeacon TX skipped: service/router unavailable");
+        return 0;
     }
-
-    uint32_t ts_tx = getValidTime(LB_MIN_RTC_QUALITY);
-    int32_t temp_dc = 0;
-    bool has_temp = readTempDc(&temp_dc);
-    uint32_t bat_pct = 0;
-    bool has_bat = readBatPct(&bat_pct);
-    bool gw_key = hasGatewayKey();
-
-    lorabeacon_Paquete pkt =
-        lb_build_latido(ts_tx, lorabeacon_Modo_WEARABLE, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, latidoContador, gw_key,
-                        activeMaydayId, has_temp, temp_dc, numeroServicio, has_bat, bat_pct);
-
     meshtastic_MeshPacket *p = allocDataPacket();
     if (!p) {
         LOG_WARN("LoraBeacon allocDataPacket failed");
-        return;
+        return 0;
     }
 
     size_t encoded_len = 0;
     if (!lb_encode_paquete(&pkt, p->decoded.payload.bytes, sizeof(p->decoded.payload.bytes), &encoded_len) || encoded_len == 0) {
-        LOG_ERROR("LoraBeacon failed to encode Latido");
+        LOG_ERROR("LoraBeacon failed to encode cuerpo %u", static_cast<unsigned>(pkt.which_cuerpo));
         packetPool.release(p);
-        return;
+        return 0;
     }
 
     p->decoded.payload.size = static_cast<pb_size_t>(encoded_len);
     p->to = NODENUM_BROADCAST;
     p->channel = resolveChannelIndex();
-    p->want_ack = false;
+    p->want_ack = want_ack;
     p->decoded.want_response = false;
-    p->priority = meshtastic_MeshPacket_Priority_DEFAULT;
+    p->priority = priority;
 
     service->sendToMesh(p, RX_SRC_LOCAL, true);
-    LOG_INFO("LoraBeacon TX latido #%u ts=%u gw_key=%d temp=%d bat=%d(%u) len=%u", latidoContador, ts_tx, gw_key ? 1 : 0,
-             has_temp ? temp_dc : 0, has_bat ? 1 : 0, has_bat ? bat_pct : 0, static_cast<unsigned>(encoded_len));
+    return encoded_len;
+}
+
+void LoraBeaconModule::sendLatido(lorabeacon_Modo modo)
+{
+    uint32_t ts_tx = getValidTime(LB_MIN_RTC_QUALITY);
+    uint32_t bat_pct = 0;
+    bool has_bat = readBatPct(&bat_pct);
+    bool gw_key = hasGatewayKey();
+
+    // Formato 3 (D125): sin temperatura. El estado local queda "sin dato" hasta FW4 (acelerómetro).
+    lorabeacon_Paquete pkt = lb_build_latido(ts_tx, modo, lorabeacon_EstadoLocal_ESTADO_SIN_DATO, latidoContador, gw_key,
+                                             activeMaydayId, numeroServicio, has_bat, bat_pct);
+    size_t len = broadcastPaquete(pkt, false, meshtastic_MeshPacket_Priority_DEFAULT);
+    if (len == 0) {
+        return;
+    }
+    LOG_INFO("LoraBeacon TX latido #%u modo=%d ts=%u gw_key=%d bat=%d(%u) len=%u", latidoContador, static_cast<int>(modo),
+             ts_tx, gw_key ? 1 : 0, has_bat ? 1 : 0, has_bat ? bat_pct : 0, static_cast<unsigned>(len));
     latidoContador++;
+}
+
+void LoraBeaconModule::sendApagadoTermico()
+{
+    // Difusión con want_ack: Meshtastic reintenta si no oye la retransmisión de un vecino (D126).
+    lorabeacon_Paquete pkt = lb_build_apagado_termico(getValidTime(LB_MIN_RTC_QUALITY));
+    size_t len = broadcastPaquete(pkt, true, meshtastic_MeshPacket_Priority_RELIABLE);
+    LOG_WARN("LoraBeacon TX apagado termico len=%u", static_cast<unsigned>(len));
 }
 
 bool LoraBeaconModule::wantPacket(const meshtastic_MeshPacket *p)

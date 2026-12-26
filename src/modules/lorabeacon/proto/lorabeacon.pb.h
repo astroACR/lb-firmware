@@ -52,8 +52,6 @@ typedef struct _lorabeacon_Latido {
     uint32_t contador;
     bool clave_gateway;
     uint32_t mayday_activo;
-    bool has_temp_dc;
-    int32_t temp_dc;
     uint32_t numero_servicio;
     bool has_bat_pct;
     uint32_t bat_pct;
@@ -64,9 +62,9 @@ typedef struct _lorabeacon_Inmovilidad {
     uint32_t ts_inicio;
 } lorabeacon_Inmovilidad;
 
-typedef struct _lorabeacon_Termica {
-    int32_t temp_dc;
-} lorabeacon_Termica;
+typedef struct _lorabeacon_ApagadoTermico {
+    char dummy_field;
+} lorabeacon_ApagadoTermico;
 
 typedef struct _lorabeacon_Confirmacion {
     uint32_t mayday_id;
@@ -81,8 +79,8 @@ typedef struct _lorabeacon_Paquete {
         lorabeacon_Cancelacion cancelacion;
         lorabeacon_Latido latido;
         lorabeacon_Inmovilidad inmovilidad;
-        lorabeacon_Termica termica;
         lorabeacon_Confirmacion confirmacion;
+        lorabeacon_ApagadoTermico apagado_termico;
     } cuerpo;
 } lorabeacon_Paquete;
 
@@ -116,17 +114,17 @@ extern "C" {
 #define lorabeacon_Posicion_init_default         {0, 0, 0, 0}
 #define lorabeacon_Mayday_init_default           {0, false, lorabeacon_Posicion_init_default, 0}
 #define lorabeacon_Cancelacion_init_default      {0, false, lorabeacon_Posicion_init_default, 0}
-#define lorabeacon_Latido_init_default           {_lorabeacon_Modo_MIN, _lorabeacon_EstadoLocal_MIN, 0, 0, 0, false, 0, 0, false, 0}
+#define lorabeacon_Latido_init_default           {_lorabeacon_Modo_MIN, _lorabeacon_EstadoLocal_MIN, 0, 0, 0, 0, false, 0}
 #define lorabeacon_Inmovilidad_init_default      {0, 0}
-#define lorabeacon_Termica_init_default          {0}
+#define lorabeacon_ApagadoTermico_init_default   {0}
 #define lorabeacon_Confirmacion_init_default     {0}
 #define lorabeacon_Paquete_init_zero             {0, 0, 0, {lorabeacon_Mayday_init_zero}}
 #define lorabeacon_Posicion_init_zero            {0, 0, 0, 0}
 #define lorabeacon_Mayday_init_zero              {0, false, lorabeacon_Posicion_init_zero, 0}
 #define lorabeacon_Cancelacion_init_zero         {0, false, lorabeacon_Posicion_init_zero, 0}
-#define lorabeacon_Latido_init_zero              {_lorabeacon_Modo_MIN, _lorabeacon_EstadoLocal_MIN, 0, 0, 0, false, 0, 0, false, 0}
+#define lorabeacon_Latido_init_zero              {_lorabeacon_Modo_MIN, _lorabeacon_EstadoLocal_MIN, 0, 0, 0, 0, false, 0}
 #define lorabeacon_Inmovilidad_init_zero         {0, 0}
-#define lorabeacon_Termica_init_zero             {0}
+#define lorabeacon_ApagadoTermico_init_zero      {0}
 #define lorabeacon_Confirmacion_init_zero        {0}
 
 /* Field tags (for use in manual encoding/decoding) */
@@ -145,12 +143,10 @@ extern "C" {
 #define lorabeacon_Latido_contador_tag           3
 #define lorabeacon_Latido_clave_gateway_tag      4
 #define lorabeacon_Latido_mayday_activo_tag      5
-#define lorabeacon_Latido_temp_dc_tag            6
 #define lorabeacon_Latido_numero_servicio_tag    7
 #define lorabeacon_Latido_bat_pct_tag            8
 #define lorabeacon_Inmovilidad_seg_quieto_tag    1
 #define lorabeacon_Inmovilidad_ts_inicio_tag     2
-#define lorabeacon_Termica_temp_dc_tag           1
 #define lorabeacon_Confirmacion_mayday_id_tag    1
 #define lorabeacon_Paquete_formato_tag           1
 #define lorabeacon_Paquete_ts_tx_tag             2
@@ -158,8 +154,8 @@ extern "C" {
 #define lorabeacon_Paquete_cancelacion_tag       4
 #define lorabeacon_Paquete_latido_tag            5
 #define lorabeacon_Paquete_inmovilidad_tag       6
-#define lorabeacon_Paquete_termica_tag           7
 #define lorabeacon_Paquete_confirmacion_tag      8
+#define lorabeacon_Paquete_apagado_termico_tag   9
 
 /* Struct field encoding specification for nanopb */
 #define lorabeacon_Paquete_FIELDLIST(X, a) \
@@ -169,16 +165,16 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,mayday,cuerpo.mayday),   3) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,cancelacion,cuerpo.cancelacion),   4) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,latido,cuerpo.latido),   5) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,inmovilidad,cuerpo.inmovilidad),   6) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,termica,cuerpo.termica),   7) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,confirmacion,cuerpo.confirmacion),   8)
+X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,confirmacion,cuerpo.confirmacion),   8) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (cuerpo,apagado_termico,cuerpo.apagado_termico),   9)
 #define lorabeacon_Paquete_CALLBACK NULL
 #define lorabeacon_Paquete_DEFAULT NULL
 #define lorabeacon_Paquete_cuerpo_mayday_MSGTYPE lorabeacon_Mayday
 #define lorabeacon_Paquete_cuerpo_cancelacion_MSGTYPE lorabeacon_Cancelacion
 #define lorabeacon_Paquete_cuerpo_latido_MSGTYPE lorabeacon_Latido
 #define lorabeacon_Paquete_cuerpo_inmovilidad_MSGTYPE lorabeacon_Inmovilidad
-#define lorabeacon_Paquete_cuerpo_termica_MSGTYPE lorabeacon_Termica
 #define lorabeacon_Paquete_cuerpo_confirmacion_MSGTYPE lorabeacon_Confirmacion
+#define lorabeacon_Paquete_cuerpo_apagado_termico_MSGTYPE lorabeacon_ApagadoTermico
 
 #define lorabeacon_Posicion_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, SFIXED32, lat_i,             1) \
@@ -210,7 +206,6 @@ X(a, STATIC,   SINGULAR, UENUM,    estado,            2) \
 X(a, STATIC,   SINGULAR, UINT32,   contador,          3) \
 X(a, STATIC,   SINGULAR, BOOL,     clave_gateway,     4) \
 X(a, STATIC,   SINGULAR, FIXED32,  mayday_activo,     5) \
-X(a, STATIC,   OPTIONAL, SINT32,   temp_dc,           6) \
 X(a, STATIC,   SINGULAR, UINT32,   numero_servicio,   7) \
 X(a, STATIC,   OPTIONAL, UINT32,   bat_pct,           8)
 #define lorabeacon_Latido_CALLBACK NULL
@@ -222,10 +217,10 @@ X(a, STATIC,   SINGULAR, FIXED32,  ts_inicio,         2)
 #define lorabeacon_Inmovilidad_CALLBACK NULL
 #define lorabeacon_Inmovilidad_DEFAULT NULL
 
-#define lorabeacon_Termica_FIELDLIST(X, a) \
-X(a, STATIC,   SINGULAR, SINT32,   temp_dc,           1)
-#define lorabeacon_Termica_CALLBACK NULL
-#define lorabeacon_Termica_DEFAULT NULL
+#define lorabeacon_ApagadoTermico_FIELDLIST(X, a) \
+
+#define lorabeacon_ApagadoTermico_CALLBACK NULL
+#define lorabeacon_ApagadoTermico_DEFAULT NULL
 
 #define lorabeacon_Confirmacion_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, FIXED32,  mayday_id,         1)
@@ -238,7 +233,7 @@ extern const pb_msgdesc_t lorabeacon_Mayday_msg;
 extern const pb_msgdesc_t lorabeacon_Cancelacion_msg;
 extern const pb_msgdesc_t lorabeacon_Latido_msg;
 extern const pb_msgdesc_t lorabeacon_Inmovilidad_msg;
-extern const pb_msgdesc_t lorabeacon_Termica_msg;
+extern const pb_msgdesc_t lorabeacon_ApagadoTermico_msg;
 extern const pb_msgdesc_t lorabeacon_Confirmacion_msg;
 
 /* Defines for backwards compatibility with code written before nanopb-0.4.0 */
@@ -248,19 +243,19 @@ extern const pb_msgdesc_t lorabeacon_Confirmacion_msg;
 #define lorabeacon_Cancelacion_fields &lorabeacon_Cancelacion_msg
 #define lorabeacon_Latido_fields &lorabeacon_Latido_msg
 #define lorabeacon_Inmovilidad_fields &lorabeacon_Inmovilidad_msg
-#define lorabeacon_Termica_fields &lorabeacon_Termica_msg
+#define lorabeacon_ApagadoTermico_fields &lorabeacon_ApagadoTermico_msg
 #define lorabeacon_Confirmacion_fields &lorabeacon_Confirmacion_msg
 
 /* Maximum encoded size of messages (where known) */
 #define LORABEACON_LORABEACON_PB_H_MAX_SIZE      lorabeacon_Paquete_size
+#define lorabeacon_ApagadoTermico_size           0
 #define lorabeacon_Cancelacion_size              34
 #define lorabeacon_Confirmacion_size             5
 #define lorabeacon_Inmovilidad_size              11
-#define lorabeacon_Latido_size                   35
+#define lorabeacon_Latido_size                   29
 #define lorabeacon_Mayday_size                   34
-#define lorabeacon_Paquete_size                  48
+#define lorabeacon_Paquete_size                  47
 #define lorabeacon_Posicion_size                 21
-#define lorabeacon_Termica_size                  6
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -24,7 +24,7 @@ PB_BIND(lorabeacon_Latido, lorabeacon_Latido, AUTO)
 PB_BIND(lorabeacon_Inmovilidad, lorabeacon_Inmovilidad, AUTO)
 
 
-PB_BIND(lorabeacon_Termica, lorabeacon_Termica, AUTO)
+PB_BIND(lorabeacon_ApagadoTermico, lorabeacon_ApagadoTermico, AUTO)
 
 
 PB_BIND(lorabeacon_Confirmacion, lorabeacon_Confirmacion, AUTO)
